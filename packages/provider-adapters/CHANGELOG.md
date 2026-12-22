@@ -1,5 +1,11 @@
 # @adasouls/provider-adapters
 
+## 0.4.0
+
+### Minor Changes
+
+- [#21](https://github.com/AdaSouls/adasouls-engine/pull/21) [`e6ebf26`](https://github.com/AdaSouls/adasouls-engine/commit/e6ebf267930efb4bdcee0e89c32f39fe7f5e18ee) Thanks [@MatiFalcone](https://github.com/MatiFalcone)! - `compileRoles` turns an agent's pay rules into the Safe transactions that make the Zodiac Roles Modifier v2 enforce them: `transfer` only, to the listed payees, with a cap per transfer and an allowance per day (ADA-83). It only compiles, like `compileLimits`. `rolesTransfer` is the call the agent's signer sends to pay through its role.
+
 ## 0.3.0
 
 ### Minor Changes
