@@ -42,11 +42,19 @@ export interface ApplyLimitsInput {
   createdAt?: number;
 }
 
+export interface BuilderInput {
+  internalType: string;
+  name: string;
+  type: string;
+  /** For a tuple or an array of tuples: its fields. */
+  components?: BuilderInput[];
+}
+
 export interface BuilderTransaction {
   to: string;
   value: "0";
   data: `0x${string}`;
-  contractMethod: { name: string; payable: false; inputs: { internalType: string; name: string; type: string }[] };
+  contractMethod: { name: string; payable: false; inputs: BuilderInput[] };
   contractInputsValues: Record<string, string>;
 }
 

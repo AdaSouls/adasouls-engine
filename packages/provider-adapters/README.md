@@ -135,6 +135,50 @@ the default suite never touches the network, matching
 adapter tests ("skipped by default in CI unless credentials are
 present").
 
+## Putting an agent's pay rules on chain with Zodiac Roles
+
+```bash
+npm run apply-roles -- --manifest ./alma.yaml --safe 0xSafe… --signer 0xAgentSigner… --payee 0xVendor…
+```
+
+The Allowance Module holds a daily limit and nothing else. The Zodiac
+Roles Modifier v2 also holds a cap per transfer and a list of payees, so
+`compileRoles` turns more of the policy into something the chain
+enforces. The batch gives the Safe its own modifier (a proxy of the
+mastercopy `0xF2964CE6161ce0e75964Fe7927cE114cb0B283D5`, owned by the
+Safe) if it has none, and gives the agent's signer one role: `transfer`
+on each allowed token, only to the listed payees, at most the cap per
+transfer, within an allowance that refills every 24 hours. Like
+`apply-limits`, it takes no key and sends nothing, and it refuses to
+give the role to an owner.
+
+The cap per transfer is the lower of `maxTransaction` and
+`humanApprovalThreshold`. A payment above the approval threshold needs a
+person, and on chain the only people are the Safe's owners, so they send
+it themselves; the agent's signer never can. The chain checks a payee's
+address, not who stands behind it: counterparty rules stay with the
+policy check.
+
+The agent's signer pays by sending `rolesTransfer(...)` to the modifier
+(`execTransactionWithRole`), and the Safe makes the transfer.
+
+What has and hasn't been checked (2026-12-22):
+
+- On a fork of Base Sepolia (`npm run test:fork`, needs anvil), with the
+  real mastercopy, Zodiac's ModuleProxyFactory, a fresh 1-of-1 Safe 1.4.1
+  and the real test USDC: the batch runs, a payment inside the role goes
+  through, the cap itself goes through, and the allowance refills after
+  24 hours. Refused, with nothing moved: over the cap
+  (`ParameterGreaterThanAllowed`), an unlisted payee or the agent itself
+  (`OrViolation`), over the day's allowance (`AllowanceExceeded`),
+  `approve` and `transferFrom` (`FunctionNotAllowed`), a delegatecall,
+  sending ETH, raising its own allowance, assigning the role, making
+  itself an owner, going around the modifier, a key with no role, and the
+  agent after the owners revoked it (`NoMembership`).
+- **Not done:** the same on Base Sepolia itself, importing the batch into
+  Safe{Wallet}'s Transaction Builder, a Safe with more than one owner,
+  several agents on one Safe, and hiring through a router.
+
 ## Status
 
 Phase 5 (`09-custody-and-key-management.md`'s onboarding checklist
