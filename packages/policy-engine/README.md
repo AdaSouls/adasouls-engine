@@ -76,6 +76,22 @@ agent's own), the more restrictive rule wins.
   such as a counterparty's `completedTransactions` or `dailySpendSoFar`
   should be computed by your server, never taken from the acting agent.
 
+### Limits per payment rail
+
+A policy with `scope.rail` applies only to actions whose `intent.paymentRail` is that rail, on top of the policies without one:
+
+```ts
+const policies = [
+  { id: "org", kind: "self", version: 1, scope: {}, rules: { maxTransaction: { USD: "100" } } },
+  { id: "org-stripe", kind: "self", version: 1, scope: { rail: "stripe" }, rules: { maxTransaction: { USD: "20" }, dailySpend: { USD: "50" } } },
+];
+```
+
+- A rail's policy can tighten the general rules for its rail and loosen none of them.
+- A rail's `dailySpend` is checked against `dailySpendSoFarByRail[rail]`. Without that entry it is checked against `dailySpendSoFar`.
+- Once one of the agent's policies names a rail, an action that does not state its rail is denied.
+- Rail names are compared exactly. The engine does not define them; `allowedPaymentRails` in an execution policy uses the same names.
+
 ## License
 
 MIT

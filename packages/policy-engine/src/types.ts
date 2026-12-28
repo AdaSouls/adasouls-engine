@@ -7,6 +7,15 @@ export const POLICY_EVALUATION_ORDER: readonly PolicyKind[] = ["self", "counterp
 export interface PolicyScope {
   agentId?: string;
   organizationId?: string;
+  /**
+   * The payment rail this policy is about, e.g. "safe" or "stripe",
+   * compared exactly with the intent's `paymentRail`. A policy with a
+   * rail applies only to actions on that rail, and always on top of the
+   * policies without one: it can tighten them for its rail and loosen
+   * nothing. Once any applicable policy names a rail, an action that
+   * does not state its rail is denied.
+   */
+  rail?: string;
 }
 
 // -- Rule shapes, one per kind, matching the YAML examples in 11-policy-model.md --
@@ -120,6 +129,13 @@ export interface EvaluationContext {
   counterparty?: CounterpartyContext;
   /** Cumulative spend so far today, per asset -- policy-engine has no persistence (per its own non-responsibilities), the caller supplies this. */
   dailySpendSoFar?: Record<string, string>;
+  /**
+   * Today's spend per rail, then per asset: what a rail-scoped
+   * `dailySpend` is checked against. When the action's rail has no entry
+   * here, the rail's limit is checked against `dailySpendSoFar` instead,
+   * which can only be the larger figure.
+   */
+  dailySpendSoFarByRail?: Record<string, Record<string, string>>;
   /** Injectable clock, for deterministic time-restriction tests. Defaults to the current time. */
   now?: Date;
 }

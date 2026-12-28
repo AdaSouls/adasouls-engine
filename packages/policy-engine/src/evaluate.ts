@@ -34,6 +34,11 @@ function isOrgScoped(policy: Policy): boolean {
   return policy.scope.agentId === undefined;
 }
 
+/** A policy this agent answers to: its own, or one with no agent named. */
+function concernsAgent(policy: Policy, agentId: string): boolean {
+  return isOrgScoped(policy) || isAgentScoped(policy, agentId);
+}
+
 /**
  * Resolves the effective rule set for one kind from every applicable
  * policy of that kind:
@@ -69,6 +74,18 @@ function resolveEffectiveRules<K extends PolicyKind>(
   return agentMerged ? handler.combineRestrictive(orgMerged, agentMerged) : orgMerged;
 }
 
+/** Both layers must pass: any fail denies, otherwise any approval asked for is needed. */
+function combineLayers(layers: KindResult[]): KindResult {
+  const failed = layers.filter((l) => l.outcome === "fail");
+  if (failed.length > 0) {
+    return { outcome: "fail", reasons: failed.flatMap((l) => l.reasons), approvalsRequired: [] };
+  }
+  const approvals = [...new Set(layers.flatMap((l) => l.approvalsRequired))];
+  return approvals.length > 0
+    ? { outcome: "requires_approval", reasons: layers.flatMap((l) => l.reasons), approvalsRequired: approvals }
+    : { outcome: "pass", reasons: [], approvalsRequired: [] };
+}
+
 /**
  * The only entry point. Evaluates self -> counterparty -> market ->
  * execution in that fixed order (11-policy-model.md). Short-circuits on
@@ -77,6 +94,14 @@ function resolveEffectiveRules<K extends PolicyKind>(
  * outcome does NOT short-circuit -- evaluation continues so the caller
  * sees every approval needed, not just the first one. A later "fail"
  * discards those approvals: a denied action is never approvable.
+ *
+ * Policies scoped to a payment rail (`scope.rail`) are a second layer
+ * inside each kind. The policies without a rail are evaluated first, as
+ * always; then those for the action's rail, with the day's spend on
+ * that rail. Both must pass, so a rail's policy can only tighten. An
+ * action that does not say which rail it uses is denied as soon as one
+ * of the agent's policies names a rail: leaving the rail out must not
+ * be a way around a rail's limit.
  */
 export function evaluatePolicy(policies: Policy[], context: EvaluationContext): PolicyEvaluation {
   const reasons: string[] = [];
@@ -84,8 +109,24 @@ export function evaluatePolicy(policies: Policy[], context: EvaluationContext): 
   const matchedPolicies: MatchedPolicy[] = [];
   let allowed = true;
 
+  const rail = context.intent.paymentRail;
+  if (rail === undefined && policies.some((p) => p.scope.rail !== undefined && concernsAgent(p, context.agentId))) {
+    return {
+      allowed: false,
+      reasons: ["the action does not state its payment rail, and a policy sets limits per rail"],
+      approvalsRequired,
+      matchedPolicies,
+    };
+  }
+  const railContext: EvaluationContext =
+    rail !== undefined && context.dailySpendSoFarByRail?.[rail] !== undefined
+      ? { ...context, dailySpendSoFar: context.dailySpendSoFarByRail[rail] }
+      : context;
+
   for (const kind of POLICY_EVALUATION_ORDER) {
-    const policiesOfKind = policies.filter((p) => p.kind === kind) as Policy<typeof kind>[];
+    const ofKind = policies.filter((p) => p.kind === kind) as Policy<typeof kind>[];
+    const policiesOfKind = ofKind.filter((p) => p.scope.rail === undefined);
+    const railPolicies = rail === undefined ? [] : ofKind.filter((p) => p.scope.rail === rail);
     const handler = KIND_HANDLERS[kind];
 
     // Individual per-policy outcomes, for the audit-facing matchedPolicies
@@ -96,10 +137,21 @@ export function evaluatePolicy(policies: Policy[], context: EvaluationContext): 
       matchedPolicies.push({ policyId: policy.id, kind, outcome: individual.outcome });
     }
 
-    if (policiesOfKind.length === 0) continue;
+    for (const policy of railPolicies) {
+      const individual = handler.evaluateRules(policy.rules, railContext);
+      matchedPolicies.push({ policyId: policy.id, kind, outcome: individual.outcome });
+    }
 
-    const effectiveRules = resolveEffectiveRules(kind, policiesOfKind, context.agentId);
-    const result = handler.evaluateRules(effectiveRules, context);
+    if (policiesOfKind.length === 0 && railPolicies.length === 0) continue;
+
+    const layers: KindResult[] = [];
+    if (policiesOfKind.length > 0) {
+      layers.push(handler.evaluateRules(resolveEffectiveRules(kind, policiesOfKind, context.agentId), context));
+    }
+    if (railPolicies.length > 0) {
+      layers.push(handler.evaluateRules(resolveEffectiveRules(kind, railPolicies, context.agentId), railContext));
+    }
+    const result = combineLayers(layers);
 
     if (result.outcome === "fail") {
       allowed = false;

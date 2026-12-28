@@ -658,3 +658,72 @@ describe("B5: missing context for a rule that exists denies, naming the field", 
     expect(evaluatePolicy([selfPolicy({})], ctx({ intent: { capability: "pay" } })).allowed).toBe(true);
   });
 });
+
+describe("policies scoped to a payment rail tighten that rail, and nothing else", () => {
+  const org = selfPolicy({ maxTransaction: { USD: "100" }, dailySpend: { USD: "500" } }, {}, "pol_org");
+  const stripe = selfPolicy({ maxTransaction: { USD: "20" }, dailySpend: { USD: "50" } }, { rail: "stripe" }, "pol_stripe");
+  const pay = (paymentRail: string | undefined, amount: string, extra: Partial<EvaluationContext> = {}) =>
+    ctx({ intent: { capability: "pay", asset: "USD", amount, paymentRail }, ...extra });
+
+  it("applies the rail's limit on that rail", () => {
+    const result = evaluatePolicy([org, stripe], pay("stripe", "30"));
+    expect(result.allowed).toBe(false);
+    expect(result.reasons).toEqual(["amount 30 USD exceeds maxTransaction 20 USD"]);
+  });
+
+  it("leaves another rail to the general limit", () => {
+    expect(evaluatePolicy([org, stripe], pay("safe", "30")).allowed).toBe(true);
+    expect(evaluatePolicy([org, stripe], pay("safe", "130")).allowed).toBe(false);
+  });
+
+  it("cannot loosen the general limit", () => {
+    const loose = selfPolicy({ maxTransaction: { USD: "1000" } }, { rail: "stripe" }, "pol_loose");
+    const result = evaluatePolicy([org, loose], pay("stripe", "130"));
+    expect(result.allowed).toBe(false);
+    expect(result.reasons).toEqual(["amount 130 USD exceeds maxTransaction 100 USD"]);
+  });
+
+  it("denies an action that does not state its rail once a rail has limits", () => {
+    const result = evaluatePolicy([org, stripe], pay(undefined, "1"));
+    expect(result.allowed).toBe(false);
+    expect(result.reasons[0]).toContain("does not state its payment rail");
+  });
+
+  it("another agent's rail policy does not force this agent to state a rail", () => {
+    const theirs = selfPolicy({ maxTransaction: { USD: "1" } }, { agentId: "alma:main:agent:other", rail: "stripe" }, "pol_theirs");
+    expect(evaluatePolicy([org, theirs], pay(undefined, "30")).allowed).toBe(true);
+  });
+
+  it("counts the rail's daily limit against the spend on that rail", () => {
+    const spent = { dailySpendSoFar: { USD: "300" }, dailySpendSoFarByRail: { stripe: { USD: "35" } } };
+    expect(evaluatePolicy([org, stripe], pay("stripe", "10", spent)).allowed).toBe(true);
+    expect(evaluatePolicy([org, stripe], pay("stripe", "20", spent)).allowed).toBe(false);
+  });
+
+  it("falls back to the whole day's spend when the rail's spend is not given", () => {
+    const result = evaluatePolicy([org, stripe], pay("stripe", "10", { dailySpendSoFar: { USD: "45" } }));
+    expect(result.allowed).toBe(false);
+  });
+
+  it("an agent's rail policy tightens its organization's rail policy", () => {
+    const mine = selfPolicy({ maxTransaction: { USD: "5" } }, { agentId: AGENT, rail: "stripe" }, "pol_mine");
+    expect(evaluatePolicy([org, stripe, mine], pay("stripe", "10")).allowed).toBe(false);
+    expect(evaluatePolicy([org, stripe, mine], pay("stripe", "5")).allowed).toBe(true);
+  });
+
+  it("an approval asked for by the rail's policy is required", () => {
+    const approve = selfPolicy({ humanApprovalThreshold: { USD: "10" } }, { rail: "stripe" }, "pol_approve");
+    const result = evaluatePolicy([org, approve], pay("stripe", "15"));
+    expect(result.allowed).toBe(false);
+    expect(result.approvalsRequired.length).toBeGreaterThan(0);
+    expect(evaluatePolicy([org, approve], pay("safe", "15")).allowed).toBe(true);
+  });
+
+  it("lists rail policies among the matched policies", () => {
+    const result = evaluatePolicy([org, stripe], pay("stripe", "30"));
+    expect(result.matchedPolicies).toEqual([
+      { policyId: "pol_org", kind: "self", outcome: "pass" },
+      { policyId: "pol_stripe", kind: "self", outcome: "fail" },
+    ]);
+  });
+});
